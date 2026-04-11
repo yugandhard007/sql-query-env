@@ -1,0 +1,45 @@
+name: sql-query-env
+version: "1.0.0"
+description: "A real-world SQL query environment where an AI agent answers business questions by writing correct SQL against a live SQLite database."
+author: yugandhardhande
+tags:
+  - openenv
+  - sql
+  - data-analysis
+  - real-world
+tasks:
+  - id: task_easy
+    name: "Simple Filter Query"
+    description: "Write SQL to find all customers from a specific city"
+    difficulty: easy
+  - id: task_medium
+    name: "Aggregation with JOIN"
+    description: "Write SQL to find top 5 customers by total order value"
+    difficulty: medium
+  - id: task_hard
+    name: "Month-over-Month Analysis"
+    description: "Write SQL to calculate monthly revenue and find the best performing month"
+    difficulty: hard
+action_space:
+  type: object
+  properties:
+    sql_query:
+      type: string
+      description: "The SQL query to execute against the database"
+observation_space:
+  type: object
+  properties:
+    task_id:
+      type: string
+    question:
+      type: string
+    schema:
+      type: string
+    query_result:
+      type: string
+    feedback:
+      type: string
+    attempt:
+      type: integer
+    max_attempts:
+      type: integer
