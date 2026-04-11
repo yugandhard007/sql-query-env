@@ -2,6 +2,7 @@ import os
 from fastapi import FastAPI, HTTPException
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel
+from typing import Optional
 from environment import SQLQueryEnv, Action, Observation, TASKS
 
 app = FastAPI(
@@ -10,7 +11,6 @@ app = FastAPI(
     version="1.0.0",
 )
 
-# One env instance per task, keyed by task_id
 envs: dict[str, SQLQueryEnv] = {}
 
 
@@ -23,12 +23,12 @@ def get_env(task_id: str) -> SQLQueryEnv:
 
 
 class StepRequest(BaseModel):
-    task_id: str = "task_easy"
+    task_id: Optional[str] = "task_easy"
     sql_query: str
 
 
 class ResetRequest(BaseModel):
-    task_id: str = "task_easy"
+    task_id: Optional[str] = "task_easy"
 
 
 @app.get("/")
@@ -62,20 +62,22 @@ def list_tasks():
 
 
 @app.post("/reset")
-def reset(req: ResetRequest):
-    env = get_env(req.task_id)
+async def reset(req: Optional[ResetRequest] = None):
+    task_id = req.task_id if req and req.task_id else "task_easy"
+    env = get_env(task_id)
     obs = env.reset()
     return {
         "observation": obs.model_dump(),
         "reward": 0.0,
         "done": False,
-        "info": {"task_id": req.task_id},
+        "info": {"task_id": task_id},
     }
 
 
 @app.post("/step")
 def step(req: StepRequest):
-    env = get_env(req.task_id)
+    task_id = req.task_id or "task_easy"
+    env = get_env(task_id)
     action = Action(sql_query=req.sql_query)
     obs, reward, done, info = env.step(action)
     return {
