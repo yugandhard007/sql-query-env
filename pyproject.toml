@@ -1,0 +1,19 @@
+[project]
+name = "sql-query-env"
+version = "1.0.0"
+description = "A real-world SQL query OpenEnv environment for agent training"
+requires-python = ">=3.10"
+dependencies = [
+    "fastapi>=0.115.0",
+    "uvicorn>=0.30.6",
+    "pydantic>=2.9.2",
+    "openai>=1.51.0",
+    "requests>=2.32.3",
+]
+
+[project.optional-dependencies]
+dev = ["openenv-core"]
+
+[tool.openenv]
+name = "sql-query-env"
+version = "1.0.0"
