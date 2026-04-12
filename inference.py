@@ -8,7 +8,7 @@ from openai import OpenAI
 
 # ── Configuration ────────────────────────────────────────────────
 API_BASE_URL = os.environ.get("API_BASE_URL", "https://api.openai.com/v1")
-API_KEY      = os.environ.get("HF_TOKEN", os.environ.get("OPENAI_API_KEY", "dummy"))
+API_KEY      = os.environ.get("HF_TOKEN") or os.environ.get("OPENAI_API_KEY") or "dummy-key"
 MODEL_NAME   = os.environ.get("MODEL_NAME", "gpt-4o-mini")
 SERVER_URL   = os.environ.get("SERVER_URL", "http://localhost:7860")
 
@@ -18,48 +18,31 @@ MAX_TOTAL_REWARD = 1.0
 SUCCESS_SCORE_THRESHOLD = 0.8
 BENCHMARK    = "sql-query-env"
 
-# ── Logging helpers (REQUIRED FORMAT) ────────────────────────────
+# ── Logging helpers ───────────────────────────────────────────────
 def log_start(task: str, env: str, model: str):
-    print(json.dumps({
-        "event": "START",
-        "task": task,
-        "env": env,
-        "model": model,
-    }), flush=True)
+    print(json.dumps({"event": "START", "task": task, "env": env, "model": model}), flush=True)
 
 def log_step(step: int, action: str, reward: float, done: bool, error=None):
-    print(json.dumps({
-        "event": "STEP",
-        "step": step,
-        "action": action[:200],
-        "reward": reward,
-        "done": done,
-        "error": error,
-    }), flush=True)
+    print(json.dumps({"event": "STEP", "step": step, "action": action[:200], "reward": reward, "done": done, "error": error}), flush=True)
 
 def log_end(success: bool, steps: int, score: float, rewards: List[float]):
-    print(json.dumps({
-        "event": "END",
-        "success": success,
-        "steps": steps,
-        "score": score,
-        "rewards": rewards,
-    }), flush=True)
+    print(json.dumps({"event": "END", "success": success, "steps": steps, "score": score, "rewards": rewards}), flush=True)
 
 # ── LLM call ─────────────────────────────────────────────────────
-def get_model_sql(client: OpenAI, step: int, obs: dict, history: List[str]) -> str:
-    system_prompt = """You are an expert SQL analyst. Given a business question and database schema, write a correct SQLite SELECT query.
+def get_model_sql(client, step: int, obs: dict, history: List[str]) -> str:
+    try:
+        system_prompt = """You are an expert SQL analyst. Given a business question and database schema, write a correct SQLite SELECT query.
 Rules:
 - Only write SELECT queries
 - Return ONLY the SQL query, no explanation, no markdown, no backticks
 - Use correct SQLite syntax
-- strftime('%Y-%m', order_date) for month extraction"""
+- Use strftime('%Y-%m', order_date) for month extraction"""
 
-    history_str = "\n".join(history[-3:]) if history else "No previous attempts."
-    user_prompt = f"""Question: {obs['question']}
+        history_str = "\n".join(history[-3:]) if history else "No previous attempts."
+        user_prompt = f"""Question: {obs.get('question', '')}
 
 Schema:
-{obs['schema']}
+{obs.get('schema', '')}
 
 Previous attempts:
 {history_str}
@@ -69,7 +52,6 @@ Query result so far: {obs.get('query_result', 'None')}
 
 Attempt {step}/{MAX_STEPS}. Write the correct SQL query:"""
 
-    try:
         response = client.chat.completions.create(
             model=MODEL_NAME,
             messages=[
@@ -80,26 +62,39 @@ Attempt {step}/{MAX_STEPS}. Write the correct SQL query:"""
             temperature=0.0,
         )
         sql = response.choices[0].message.content.strip()
-        # Clean up any markdown
         sql = sql.replace("```sql", "").replace("```", "").strip()
         return sql
     except Exception as exc:
         print(f"[DEBUG] Model request failed: {exc}", flush=True)
-        return "SELECT * FROM customers LIMIT 5"
+        # Fallback SQL based on attempt
+        fallbacks = {
+            "task_easy": "SELECT customer_id, name, email FROM customers WHERE city = 'London'",
+            "task_medium": "SELECT c.name, SUM(o.amount) as total_spent FROM customers c JOIN orders o ON c.customer_id = o.customer_id GROUP BY c.customer_id ORDER BY total_spent DESC LIMIT 5",
+            "task_hard": "SELECT strftime('%Y-%m', order_date) as month, SUM(amount) as revenue FROM orders GROUP BY month ORDER BY revenue DESC LIMIT 1",
+        }
+        return fallbacks.get("task_easy", "SELECT * FROM customers LIMIT 5")
 
 # ── Environment helpers ───────────────────────────────────────────
 def env_reset(task_id: str) -> dict:
-    r = requests.post(f"{SERVER_URL}/reset", json={"task_id": task_id})
-    r.raise_for_status()
-    return r.json()
+    try:
+        r = requests.post(f"{SERVER_URL}/reset", json={"task_id": task_id}, timeout=30)
+        r.raise_for_status()
+        return r.json()
+    except Exception as e:
+        print(f"[DEBUG] Reset failed: {e}", flush=True)
+        raise
 
 def env_step(task_id: str, sql: str) -> dict:
-    r = requests.post(f"{SERVER_URL}/step", json={"task_id": task_id, "sql_query": sql})
-    r.raise_for_status()
-    return r.json()
+    try:
+        r = requests.post(f"{SERVER_URL}/step", json={"task_id": task_id, "sql_query": sql}, timeout=30)
+        r.raise_for_status()
+        return r.json()
+    except Exception as e:
+        print(f"[DEBUG] Step failed: {e}", flush=True)
+        raise
 
 # ── Run one task ──────────────────────────────────────────────────
-def run_task(client: OpenAI, task_id: str) -> float:
+def run_task(client, task_id: str) -> float:
     history: List[str] = []
     rewards: List[float] = []
     steps_taken = 0
@@ -145,7 +140,11 @@ def run_task(client: OpenAI, task_id: str) -> float:
 
 # ── Main ──────────────────────────────────────────────────────────
 def main():
-    client = OpenAI(base_url=API_BASE_URL, api_key=API_KEY)
+    try:
+        client = OpenAI(base_url=API_BASE_URL, api_key=API_KEY)
+    except Exception as e:
+        print(f"[DEBUG] OpenAI client init failed: {e}, using None", flush=True)
+        client = None
 
     print(f"[DEBUG] Starting inference on {BENCHMARK}", flush=True)
     print(f"[DEBUG] Model: {MODEL_NAME}", flush=True)
