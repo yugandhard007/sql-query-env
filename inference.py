@@ -72,7 +72,7 @@ Attempt {step}/{MAX_STEPS}. Write the correct SQL query:"""
             "task_medium": "SELECT c.name, SUM(o.amount) as total_spent FROM customers c JOIN orders o ON c.customer_id = o.customer_id GROUP BY c.customer_id ORDER BY total_spent DESC LIMIT 5",
             "task_hard": "SELECT strftime('%Y-%m', order_date) as month, SUM(amount) as revenue FROM orders GROUP BY month ORDER BY revenue DESC LIMIT 1",
         }
-        return fallbacks.get("task_easy", "SELECT * FROM customers LIMIT 5")
+        return fallbacks.get(task_id, "SELECT * FROM customers LIMIT 5")
 
 # ── Environment helpers ───────────────────────────────────────────
 def env_reset(task_id: str) -> dict:
