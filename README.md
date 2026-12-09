@@ -11,6 +11,14 @@ tags:
 
 # SQL Query Environment
 
+An [OpenEnv](https://github.com/meta-pytorch/OpenEnv)-compatible reinforcement-learning environment for training and evaluating **text-to-SQL agents**: the agent gets a business question and a schema, writes SQLite, and receives graded, shaped rewards over multiple attempts.
+
+## Why this environment
+
+- Most text-to-SQL benchmarks score a single shot. Here the agent sees the query result and grader feedback and can **iterate**, which is how analysts actually work.
+- Rewards are **shaped** (partial credit, penalties for syntax errors and destructive statements), so they are usable for RL fine-tuning, not only evaluation.
+- Safety is built in: DROP / DELETE / UPDATE are rejected and penalised.
+
 A real-world OpenEnv environment where an AI agent answers business questions by writing correct SQL queries against a live SQLite database.
 
 ## Environment Description
