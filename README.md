@@ -13,6 +13,10 @@ tags:
 
 An [OpenEnv](https://github.com/meta-pytorch/OpenEnv)-compatible reinforcement-learning environment for training and evaluating **text-to-SQL agents**: the agent gets a business question and a schema, writes SQLite, and receives graded, shaped rewards over multiple attempts.
 
+**Demo** (a real episode against the running environment server, about 63 s): [full video with captions](assets/demo.mp4)
+
+![Demo](assets/demo.gif)
+
 ## Why this environment
 
 - Most text-to-SQL benchmarks score a single shot. Here the agent sees the query result and grader feedback and can **iterate**, which is how analysts actually work.
