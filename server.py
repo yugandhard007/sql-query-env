@@ -46,6 +46,8 @@ def step(req: StepRequest):
     task_id = req.task_id or "task_easy"
     env = get_env(task_id)
     action = Action(sql_query=req.sql_query)
+    if env.done:
+        raise HTTPException(status_code=409, detail="Episode ended. Call /reset first.")
     obs, reward, done, info = env.step(action)
     return {"observation": obs.model_dump(), "reward": reward, "done": done, "info": info}
 

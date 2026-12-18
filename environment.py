@@ -1,6 +1,8 @@
 import sqlite3
-import re
-from typing import Optional
+import math
+from collections import Counter, defaultdict
+from contextlib import closing
+from decimal import Decimal
 from pydantic import BaseModel
 
 
@@ -31,13 +33,13 @@ TASKS = {
         "difficulty": "easy",
     },
     "task_medium": {
-        "question": "Find the top 5 customers by total order value. Return customer name and total_spent, ordered from highest to lowest.",
+        "question": "Find the top 5 customers by total order value. Return customer name and total_spent, ordered from highest to lowest. At the cutoff, prefer lower customer_id.",
         "answer_check": "top5",
         "expected_columns": ["name", "total_spent"],
         "difficulty": "medium",
     },
     "task_hard": {
-        "question": "Calculate total revenue per month (format: YYYY-MM) and return the single best performing month with its revenue. Column names: month, revenue.",
+        "question": "Calculate total revenue per month (format: YYYY-MM) and return the single best performing month with its revenue. Break ties by earliest month. Column names: month, revenue.",
         "answer_check": "best_month",
         "expected_columns": ["month", "revenue"],
         "difficulty": "hard",
@@ -93,84 +95,93 @@ def build_db() -> sqlite3.Connection:
     return conn
 
 
+def _read_only(action, arg, name, database, trigger):
+    if action in (sqlite3.SQLITE_SELECT, sqlite3.SQLITE_READ, sqlite3.SQLITE_RECURSIVE):
+        return sqlite3.SQLITE_OK
+    if action == sqlite3.SQLITE_FUNCTION and name.lower() != "load_extension":
+        return sqlite3.SQLITE_OK
+    return sqlite3.SQLITE_DENY
+
+
 def run_query(conn: sqlite3.Connection, sql: str):
+    # This connection is owned by the episode. Always undo the per-query limits.
+    remaining = 1000
+    def interrupt():
+        nonlocal remaining
+        remaining -= 1
+        return remaining <= 0
+
+    conn.set_authorizer(_read_only)
+    conn.set_progress_handler(interrupt, 1000)
     try:
-        cur = conn.cursor()
-        cur.execute(sql)
-        rows = cur.fetchall()
-        if not rows:
-            return [], "Query returned no rows."
-        cols = [d[0] for d in cur.description]
-        result = [dict(zip(cols, row)) for row in rows]
-        return result, None
-    except Exception as e:
-        return [], str(e)
+        cur = conn.execute(sql)
+        if not cur.description:
+            return [], "Only a query returning rows is allowed."
+        cols = [d[0].casefold() for d in cur.description]
+        if len(set(cols)) != len(cols):
+            return [], "Duplicate column names. Use distinct aliases."
+        rows = cur.fetchmany(101)
+        if len(rows) > 100:
+            return [], "Result exceeds 100 rows. Check your filter."
+        return [dict(zip(cols, row)) for row in rows], None
+    except sqlite3.Error as exc:
+        return [], str(exc)
+    finally:
+        conn.set_authorizer(None)
+        conn.set_progress_handler(None, 0)
 
 
-def grade(task_id: str, results: list, sql: str) -> tuple[float, str]:
+def _reference(conn, task_id):
+    """Compute the answer independently from base rows, without candidate SQL."""
+    if task_id == "task_easy":
+        return [(cid, name, email) for cid, name, email, city in conn.execute(
+            "SELECT customer_id, name, email, city FROM customers") if city == "London"]
+    totals = defaultdict(Decimal)
+    for customer, amount, date in conn.execute("SELECT customer_id, amount, order_date FROM orders"):
+        key = customer if task_id == "task_medium" else date[:7]
+        totals[key] += Decimal(str(amount))
+    ranked = sorted(totals, key=lambda k: (-totals[k], k))
+    if task_id == "task_medium":
+        names = dict(conn.execute("SELECT customer_id, name FROM customers"))
+        return [(names[k], totals[k]) for k in ranked[:5]]
+    return [(k, totals[k]) for k in ranked[:1]]
+
+
+def grade(task_id: str, results: list, sql: str, *, conn=None) -> tuple[float, str]:
+    """Grade complete rows. Standalone calls use the original exercise fixture."""
+    if task_id not in TASKS:
+        return 0.0, "Unknown task."
     if not results:
         return 0.0, "Query returned no results."
-
-    if task_id == "task_easy":
-        cols = set(results[0].keys())
-        has_cols = all(c in cols for c in ["customer_id", "name", "email"])
-        london_only = all(True for _ in results)
-        try:
-            conn2 = build_db()
-            ref, _ = run_query(conn2, "SELECT customer_id, name, email FROM customers WHERE city='London'")
-            correct_ids = {r["customer_id"] for r in ref}
-            got_ids = {r.get("customer_id") for r in results}
-            if got_ids == correct_ids and has_cols:
-                return 1.0, "Perfect! All London customers returned."
-            elif got_ids & correct_ids:
-                overlap = len(got_ids & correct_ids) / len(correct_ids)
-                return round(0.4 + 0.4 * overlap, 2), f"Partial: {len(got_ids & correct_ids)}/{len(correct_ids)} correct customers."
-            else:
-                return 0.1, "Results don't match London customers."
-        except:
-            return 0.1, "Grading error."
-
-    elif task_id == "task_medium":
-        cols = set(results[0].keys())
-        has_cols = "name" in cols and any("spent" in c.lower() or "total" in c.lower() or "amount" in c.lower() or "sum" in c.lower() for c in cols)
-        if len(results) != 5:
-            return 0.3, f"Expected 5 rows, got {len(results)}."
-        try:
-            conn2 = build_db()
-            ref, _ = run_query(conn2, """
-                SELECT c.name, SUM(o.amount) as total_spent
-                FROM customers c JOIN orders o ON c.customer_id = o.customer_id
-                GROUP BY c.customer_id ORDER BY total_spent DESC LIMIT 5
-            """)
-            ref_names = [r["name"] for r in ref]
-            got_names = [list(r.values())[0] for r in results]
-            matches = sum(1 for n in got_names if n in ref_names)
-            score = round(matches / 5, 1)
-            if score == 1.0:
-                return 1.0, "Perfect top-5 customers!"
-            return max(0.3, score), f"{matches}/5 correct customers in top 5."
-        except:
-            return 0.3, "Partial credit - could not fully verify."
-
-    elif task_id == "task_hard":
-        cols = list(results[0].keys())
-        if len(results) != 1:
-            return 0.2, f"Expected 1 row (best month), got {len(results)}."
-        try:
-            conn2 = build_db()
-            ref, _ = run_query(conn2, """
-                SELECT strftime('%Y-%m', order_date) as month, SUM(amount) as revenue
-                FROM orders GROUP BY month ORDER BY revenue DESC LIMIT 1
-            """)
-            ref_month = ref[0]["month"]
-            got_month = str(list(results[0].values())[0])
-            if ref_month in got_month or got_month in ref_month:
-                return 1.0, f"Correct! Best month is {ref_month}."
-            return 0.2, f"Wrong month. Expected {ref_month}, got {got_month}."
-        except:
-            return 0.2, "Grading error."
-
-    return 0.0, "Unknown task."
+    if conn is None:
+        with closing(build_db()) as db:
+            return grade(task_id, results, sql, conn=db)
+    columns = TASKS[task_id]["expected_columns"]
+    if any(set(row) != set(columns) for row in results):
+        return 0.1, "Return exactly these columns: " + ", ".join(columns)
+    expected = _reference(conn, task_id)
+    actual = []
+    for row in results:
+        values = tuple(row[key] for key in columns)
+        if task_id != "task_easy":
+            amount = values[1]
+            if type(amount) not in (float, int) or not math.isfinite(amount):
+                return 0.1, f"Return a finite number for {columns[1]}."
+            # Tolerate floating point summation noise, never a cent or a fractional cent.
+            money = Decimal(str(amount))
+            if abs(money) > Decimal("1e15") or abs(money - round(money, 2)) > Decimal("0.0000001"):
+                return 0.1, "Check the total and precision in cents."
+            values = (values[0], round(money, 2))
+        actual.append(values)
+    hits = sum((Counter(actual) & Counter(expected)).values())
+    total = len(expected)
+    if hits == total == len(actual):
+        if task_id == "task_medium" and any(a[1] < b[1] for a,b in zip(actual,actual[1:])):
+            return 0.8, "All rows match. Sort total_spent from highest to lowest."
+        return 1.0, "Correct. All required rows and values match."
+    score = round(0.1 + 0.7 * hits / max(total, len(actual)), 3)
+    return score, (f"{hits}/{total} complete rows match. Got {len(actual)} rows. "
+                   "Check values, filters, aggregates and duplicate rows.")
 
 
 class SQLQueryEnv:
@@ -185,6 +196,7 @@ class SQLQueryEnv:
         self.current_reward = 0.0
 
     def reset(self) -> Observation:
+        self.conn.close()
         self.conn = build_db()
         self.attempt = 0
         self.done = False
@@ -201,38 +213,21 @@ class SQLQueryEnv:
         )
 
     def step(self, action: Action) -> tuple[Observation, float, bool, dict]:
+        if self.done:
+            raise ValueError("Episode ended. Reset before the next query.")
         self.attempt += 1
         sql = action.sql_query.strip()
 
-        # Penalize dangerous queries
-        forbidden = ["drop", "delete", "truncate", "insert", "update", "alter"]
-        if any(kw in sql.lower() for kw in forbidden):
-            self.done = self.attempt >= self.max_attempts
-            return Observation(
-                task_id=self.task_id,
-                question=self.task["question"],
-                schema=get_schema(),
-                query_result="",
-                feedback="Forbidden operation. Only SELECT queries allowed. -0.2 penalty.",
-                attempt=self.attempt,
-                max_attempts=self.max_attempts,
-            ), -0.2, self.done, {"error": "forbidden"}
-
         results, error = run_query(self.conn, sql)
-
+        self.last_result = results
         if error:
-            self.done = self.attempt >= self.max_attempts
-            return Observation(
-                task_id=self.task_id,
-                question=self.task["question"],
-                schema=get_schema(),
-                query_result="",
-                feedback=f"SQL Error: {error}",
-                attempt=self.attempt,
-                max_attempts=self.max_attempts,
-            ), -0.1, self.done, {"error": error}
-
-        score, reason = grade(self.task_id, results, sql)
+            forbidden = "not authorized" in error.lower() or "prohibited" in error.lower()
+            score = -0.2 if forbidden else -0.1
+            reason = "Only read-only queries are allowed." if forbidden else "SQL error: " + error
+            info = {"error": "forbidden" if forbidden else error}
+        else:
+            score, reason = grade(self.task_id, results, sql, conn=self.conn)
+            info = {"score": score}
         self.current_reward = score
         result_str = str(results[:5])
         self.done = score >= 1.0 or self.attempt >= self.max_attempts
@@ -245,7 +240,7 @@ class SQLQueryEnv:
             feedback=reason,
             attempt=self.attempt,
             max_attempts=self.max_attempts,
-        ), score, self.done, {"score": score}
+        ), score, self.done, info
 
     def state(self) -> dict:
         return {

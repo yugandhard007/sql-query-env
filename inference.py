@@ -5,20 +5,14 @@ import requests
 from openai import OpenAI
 
 API_BASE_URL = os.environ.get("API_BASE_URL", "https://api.openai.com/v1")
-API_KEY      = os.environ.get("HF_TOKEN") or os.environ.get("OPENAI_API_KEY") or "dummy-key"
+API_KEY      = os.environ.get("OPENAI_API_KEY")
 MODEL_NAME   = os.environ.get("MODEL_NAME", "gpt-4o-mini")
 SERVER_URL   = os.environ.get("SERVER_URL", "http://localhost:7860")
 
 TASKS        = ["task_easy", "task_medium", "task_hard"]
 MAX_STEPS    = 5
-SUCCESS_SCORE_THRESHOLD = 0.8
+SUCCESS_SCORE_THRESHOLD = 1.0
 BENCHMARK    = "sql-query-env"
-
-FALLBACK_SQL = {
-    "task_easy":   "SELECT customer_id, name, email FROM customers WHERE city = 'London'",
-    "task_medium": "SELECT c.name, SUM(o.amount) as total_spent FROM customers c JOIN orders o ON c.customer_id = o.customer_id GROUP BY c.customer_id ORDER BY total_spent DESC LIMIT 5",
-    "task_hard":   "SELECT strftime('%Y-%m', order_date) as month, SUM(amount) as revenue FROM orders GROUP BY month ORDER BY revenue DESC LIMIT 1",
-}
 
 def log_start(task, env, model):
     print(f"[START] task={task} env={env} model={model}", flush=True)
@@ -57,8 +51,7 @@ Attempt {step}/{MAX_STEPS}. Write the SQL:"""
         sql = sql.replace("```sql", "").replace("```", "").strip()
         return sql
     except Exception as exc:
-        print(f"[DEBUG] Model request failed: {exc}", flush=True)
-        return FALLBACK_SQL.get(task_id, "SELECT * FROM customers LIMIT 5")
+        raise RuntimeError("Model request failed. No result was graded.") from exc
 
 def env_reset(task_id: str) -> dict:
     r = requests.post(f"{SERVER_URL}/reset", json={"task_id": task_id}, timeout=30)
@@ -106,7 +99,7 @@ def run_task(client, task_id: str) -> float:
         success = score >= SUCCESS_SCORE_THRESHOLD
 
     except Exception as e:
-        print(f"[DEBUG] Task {task_id} error: {e}", flush=True)
+        raise RuntimeError(f"Benchmark incomplete at {task_id}") from e
 
     finally:
         log_end(success=success, steps=steps_taken, score=score, rewards=rewards)
@@ -114,11 +107,9 @@ def run_task(client, task_id: str) -> float:
     return score
 
 def main():
-    try:
-        client = OpenAI(base_url=API_BASE_URL, api_key=API_KEY)
-    except Exception as e:
-        print(f"[DEBUG] OpenAI client init failed: {e}", flush=True)
-        client = None
+    if not API_KEY:
+        raise SystemExit("Set OPENAI_API_KEY for the configured model provider.")
+    client = OpenAI(base_url=API_BASE_URL, api_key=API_KEY)
 
     print(f"[DEBUG] Starting inference on {BENCHMARK}", flush=True)
     print(f"[DEBUG] Model: {MODEL_NAME}", flush=True)

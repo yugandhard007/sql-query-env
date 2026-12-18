@@ -19,7 +19,7 @@ An [OpenEnv](https://github.com/meta-pytorch/OpenEnv)-compatible reinforcement-l
 
 I adapted the query feedback loop for [Sales Report Auditor for CSV and SQL](https://www.agensi.io/skills/sales-report-auditor-for-csv-and-sql), a separate commercial skill. This repository contains the OpenEnv training and evaluation environment for SQLite. The reporting skill is distributed through Agensi. [Explore the sales example](https://yugandhard007.github.io/#product) · [Download a sample report (PDF)](https://yugandhard007.github.io/assets/sales-audit-report.pdf)
 
-**OpenEnv demo** (a real episode against the running environment server, about 63 s): [full video with captions](assets/demo.mp4)
+**Earlier OpenEnv demo** (recorded before the grading changes, about 63 s): [full video with captions](assets/demo.mp4)
 
 ![Demo](assets/demo.gif)
 
@@ -29,7 +29,7 @@ I adapted the query feedback loop for [Sales Report Auditor for CSV and SQL](htt
 - Rewards are **shaped** (partial credit, penalties for syntax errors and destructive statements), so they are usable for RL fine-tuning, not only evaluation.
 - Safety is built in: DROP / DELETE / UPDATE are rejected and penalised.
 
-A real-world OpenEnv environment where an AI agent answers business questions by writing correct SQL queries against a live SQLite database.
+The included exercises use a small in-memory fixture. They measure result correctness on this database. They cannot establish generalisation to unseen schemas.
 
 ## Environment Description
 
@@ -61,13 +61,28 @@ This environment simulates the daily task of a data analyst: given a business qu
 | `task_medium` | 🟡 Medium | Top 5 customers by total order value (JOIN + GROUP BY + ORDER BY) |
 | `task_hard` | 🔴 Hard | Best performing month by revenue (strftime + aggregation + subquery) |
 
-## Reward Function
+## What earns full credit?
 
-- Correct answer: `1.0`
-- Partial match: `0.3 – 0.9` (proportional to correctness)
-- SQL syntax error: `-0.1`
-- Forbidden operation (DROP/DELETE/etc): `-0.2`
-- No results: `0.0`
+An earlier grader accepted the right customer IDs with empty emails, the right top five names with zero spending, and April 2024 with zero revenue. All three received 1.0. [Regression tests](tests/test_grader.py) now require complete answers.
+
+| Case | Old | Current |
+|---|---:|---:|
+| Blank London emails | 1.0 | 0.1 |
+| Top five with all totals zero | 1.0 | 0.1 |
+| Correct month, zero revenue instead of 2,090 | 1.0 | 0.1 |
+| Correct answers to the three exercises | 1.0 | 1.0 |
+
+The reference aggregates base rows in Python using decimal arithmetic. Column names are case-insensitive. Column order is flexible. Extra, duplicate or missing columns fail. Every row, including duplicates, counts. Money must be numeric and agree to the cent, allowing at most 0.0000001 of floating-point noise. The built-in data uses unique customer names and two-decimal prices.
+
+* London customers can appear in any order.
+* Rank customers by descending total. Prefer lower customer IDs at the fifth-place cutoff. Returned rows with equal totals can be in either order.
+* Return one month as YYYY-MM and its revenue. In a tie, return the earliest month.
+
+A complete answer earns 1.0. A partial result earns 0.1 to 0.8. Empty results earn zero, SQL errors −0.1 and forbidden operations −0.2. Five attempts end the episode even when unsolved. Reset before trying again. The demo server shares one episode per task and is intended for one learner at a time.
+
+## Regression tests
+
+Run `python -m unittest discover -s tests -v` after installing dependencies. No model calls or API keys are required. The suite includes 300 correct and 300 deliberately corrupted answers across 100 seeded variations of the fixture, tie cases, HTTP retries and provider failure handling. These measure grader behaviour, not model accuracy.
 
 ## Setup & Usage
 
@@ -91,14 +106,9 @@ python inference.py
 - `GET /tasks` — List all tasks
 - `GET /health` — Health check
 
-## Baseline Scores
+## Benchmark reporting
 
-| Task | Score |
-|------|-------|
-| task_easy | 1.0 |
-| task_medium | 0.8 |
-| task_hard | 0.7 |
-| **Average** | **0.83** |
+The previous baseline lacked a reproducible run record and has been withdrawn. Inference now stops on provider errors instead of submitting an answer key. A task counts as solved only at 1.0. Report the model, task set, attempt budget, failed runs and aggregation with any future model scores.
 
 ## Docker
 
