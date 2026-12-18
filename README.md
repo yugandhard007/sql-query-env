@@ -13,7 +13,13 @@ tags:
 
 An [OpenEnv](https://github.com/meta-pytorch/OpenEnv)-compatible reinforcement-learning environment for training and evaluating **text-to-SQL agents**: the agent gets a business question and a schema, writes SQLite, and receives graded, shaped rewards over multiple attempts.
 
-**Demo** (a real episode against the running environment server, about 63 s): [full video with captions](assets/demo.mp4)
+[Read the case study and watch the demo](https://yugandhard007.github.io/projects/sql-query-env.html)
+
+**Built from this project**
+
+I adapted the query feedback loop for [Sales Report Auditor for CSV and SQL](https://www.agensi.io/skills/sales-report-auditor-for-csv-and-sql), a separate commercial skill. This repository contains the OpenEnv training and evaluation environment for SQLite. The reporting skill is distributed through Agensi. [Explore the sales example](https://yugandhard007.github.io/#product) · [Download a sample report (PDF)](https://yugandhard007.github.io/assets/sales-audit-report.pdf)
+
+**OpenEnv demo** (a real episode against the running environment server, about 63 s): [full video with captions](assets/demo.mp4)
 
 ![Demo](assets/demo.gif)
 
