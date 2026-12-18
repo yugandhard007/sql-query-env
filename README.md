@@ -63,6 +63,8 @@ This environment simulates the daily task of a data analyst: given a business qu
 
 ## What earns full credit?
 
+[Engineering note · The month was right. Revenue was zero. Why did the grader give full credit?](docs/grader-audit.md)
+
 An earlier grader accepted the right customer IDs with empty emails, the right top five names with zero spending, and April 2024 with zero revenue. All three received 1.0. [Regression tests](tests/test_grader.py) now require complete answers.
 
 | Case | Old | Current |
